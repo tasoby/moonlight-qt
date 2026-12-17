@@ -28,6 +28,7 @@
 #define SDL_CODE_GAMECONTROLLER_SET_MOTION_EVENT_STATE 103
 #define SDL_CODE_GAMECONTROLLER_SET_CONTROLLER_LED 104
 #define SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS 105
+#define SDL_CODE_CLIPBOARD_UPDATE 106
 
 #include <openssl/rand.h>
 
@@ -65,7 +66,8 @@ CONNECTION_LISTENER_CALLBACKS Session::k_ConnCallbacks = {
     Session::clRumbleTriggers,
     Session::clSetMotionEventState,
     Session::clSetControllerLED,
-    Session::clSetAdaptiveTriggers
+    Session::clSetAdaptiveTriggers,
+    Session::clClipboardData
 };
 
 Session* Session::s_ActiveSession;
@@ -265,6 +267,23 @@ void Session::clSetAdaptiveTriggers(uint16_t controllerNumber, uint8_t eventFlag
 
     setControllerLEDEvent.user.data2 = (void *) state;
     SDL_PushEvent(&setControllerLEDEvent);
+}
+
+void Session::clClipboardData(uint8_t format, uint8_t flags, const uint8_t* data, uint32_t length)
+{
+    if (format != LI_CLIPBOARD_FORMAT_TEXT) {
+        return;
+    }
+
+    s_ActiveSession->m_ClipboardSync.queueHostText(QByteArray((const char*)data, (int)length),
+                                                   (flags & LI_CLIPBOARD_FLAG_SENSITIVE) != 0);
+
+    // The clipboard must be accessed on the main thread, so we push
+    // an event to let it pick up the text that we just queued.
+    SDL_Event clipboardEvent = {};
+    clipboardEvent.type = SDL_USEREVENT;
+    clipboardEvent.user.code = SDL_CODE_CLIPBOARD_UPDATE;
+    SDL_PushEvent(&clipboardEvent);
 }
 
 
@@ -673,6 +692,7 @@ bool Session::initialize(QQuickWindow* qtWindow)
 
     m_StreamConfig.fps = m_Preferences->fps;
     m_StreamConfig.bitrate = m_Preferences->bitrateKbps;
+    m_StreamConfig.clipboardSync = m_Preferences->clipboardSync;
 
 #ifndef STEAM_LINK
     // Opt-in to all encryption features if we detect that the platform
@@ -1989,6 +2009,18 @@ void Session::exec()
     // Toggle the stats overlay if requested by the user
     m_OverlayManager.setOverlayState(Overlay::OverlayDebug, m_Preferences->showPerformanceOverlay);
 
+    // Share the clipboard if requested by the user and supported by the host
+    if (m_StreamConfig.clipboardSync && (LiGetHostFeatureFlags() & LI_FF_CLIPBOARD)) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Clipboard sharing enabled");
+        m_ClipboardSync.start();
+
+        // We won't get a focus event if the window is already focused
+        if (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_INPUT_FOCUS) {
+            m_ClipboardSync.notifyFocusGained();
+        }
+    }
+
     // Switch to async logging mode when we enter the SDL loop
     StreamUtils::enterAsyncLoggingMode();
 
@@ -2008,6 +2040,7 @@ void Session::exec()
         // and other problems.
         if (!SDL_WaitEventTimeout(&event, 1000)) {
             presence.runCallbacks();
+            m_ClipboardSync.poll();
             continue;
         }
 #else
@@ -2024,9 +2057,12 @@ void Session::exec()
             SDL_Delay(10);
 #endif
             presence.runCallbacks();
+            m_ClipboardSync.poll();
             continue;
         }
 #endif
+        m_ClipboardSync.poll();
+
         switch (event.type) {
         case SDL_QUIT:
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
@@ -2068,6 +2104,9 @@ void Session::exec()
                 m_InputHandler->setAdaptiveTriggers((uint16_t)(uintptr_t)event.user.data1,
                                                     (DualSenseOutputReport *)event.user.data2);
                 break;
+            case SDL_CODE_CLIPBOARD_UPDATE:
+                m_ClipboardSync.update();
+                break;
             default:
                 SDL_assert(false);
             }
@@ -2081,12 +2120,14 @@ void Session::exec()
                     m_AudioMuted = true;
                 }
                 m_InputHandler->notifyFocusLost();
+                m_ClipboardSync.notifyFocusLost();
                 break;
             case SDL_WINDOWEVENT_FOCUS_GAINED:
                 if (m_Preferences->muteOnFocusLoss) {
                     m_AudioMuted = false;
                 }
                 m_InputHandler->notifyFocusGained();
+                m_ClipboardSync.notifyFocusGained();
                 break;
             case SDL_WINDOWEVENT_LEAVE:
                 m_InputHandler->notifyMouseLeave();
@@ -2342,6 +2383,9 @@ void Session::exec()
 DispatchDeferredCleanup:
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
+
+    // Stop sharing the clipboard
+    m_ClipboardSync.stop();
 
     // Uncapture the mouse and hide the window immediately,
     // so we can return to the Qt GUI ASAP.
