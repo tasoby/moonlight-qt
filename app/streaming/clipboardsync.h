@@ -5,7 +5,7 @@
 
 #include "SDL_compat.h"
 
-// Shares the text on the local clipboard with the host and vice versa.
+// Shares text and images on the local clipboard with the host and vice versa.
 //
 // Local content is sent to the host when the stream window has focus. Content
 // from the host is placed on the local clipboard as soon as it arrives.
@@ -22,19 +22,21 @@ public:
     void update();
     void poll();
 
-    // This function may be called on any thread
-    void queueHostText(const QByteArray& text, bool sensitive);
+    // This function may be called on any thread. The format is one
+    // of the LI_CLIPBOARD_FORMAT_* values.
+    void queueHostContent(int format, const QByteArray& data, bool sensitive);
 
 private:
-    void applyHostText();
-    void sendLocalText();
+    void applyHostContent();
+    void sendLocalContent();
 
-    bool isRecentHostText(const QByteArray& text);
+    bool isRecentHostContent(int format, const QByteArray& data);
 
-    // Platform-specific clipboard access
+    // Platform-specific clipboard access. Text is UTF-8 encoded and images
+    // are PNG encoded. Text is preferred if the clipboard has both.
     static quint64 getChangeCount();
-    static bool readText(QByteArray& text, bool& sensitive);
-    static bool writeText(const QByteArray& text, bool sensitive);
+    static bool readContent(int& format, QByteArray& data, bool& sensitive);
+    static bool writeContent(int format, const QByteArray& data, bool sensitive);
 
     bool m_Active;
     bool m_Focused;
@@ -45,13 +47,15 @@ private:
     bool m_HasSyncedChangeCount;
     quint64 m_SyncedChangeCount;
 
-    // Last text that we placed on the local clipboard for the host
-    QByteArray m_AppliedHostText;
-    Uint32 m_AppliedHostTextTicks;
+    // Last content that we placed on the local clipboard for the host
+    int m_AppliedHostFormat;
+    QByteArray m_AppliedHostData;
+    Uint32 m_AppliedHostTicks;
 
-    // Text from the host that is waiting to be placed on the local clipboard
-    QMutex m_PendingHostTextLock;
-    QByteArray m_PendingHostText;
-    bool m_PendingHostTextSensitive;
-    bool m_HasPendingHostText;
+    // Content from the host that is waiting to be placed on the local clipboard
+    QMutex m_PendingHostLock;
+    int m_PendingHostFormat;
+    QByteArray m_PendingHostData;
+    bool m_PendingHostSensitive;
+    bool m_HasPendingHostContent;
 };

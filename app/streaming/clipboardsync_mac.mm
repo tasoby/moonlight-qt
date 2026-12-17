@@ -1,5 +1,7 @@
 #include "clipboardsync.h"
 
+#include <Limelight.h>
+
 #include <QString>
 
 #import <AppKit/AppKit.h>
@@ -13,41 +15,70 @@ quint64 ClipboardSync::getChangeCount()
     return (quint64)[[NSPasteboard generalPasteboard] changeCount];
 }
 
-bool ClipboardSync::readText(QByteArray& text, bool& sensitive)
+bool ClipboardSync::readContent(int& format, QByteArray& data, bool& sensitive)
 {
     @autoreleasepool {
         NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
 
-        // Check the available types first to avoid reading the content needlessly
-        if ([pasteboard availableTypeFromArray:@[NSPasteboardTypeString]] == nil) {
+        // Check the available types first to avoid reading the content needlessly.
+        // This returns the first type of our list that is on the pasteboard.
+        NSString* type = [pasteboard availableTypeFromArray:@[NSPasteboardTypeString, NSPasteboardTypePNG, NSPasteboardTypeTIFF]];
+        if (type == nil) {
             return false;
         }
 
-        NSString* string = [pasteboard stringForType:NSPasteboardTypeString];
-        if (string == nil) {
-            return false;
+        if ([type isEqualToString:NSPasteboardTypeString]) {
+            NSString* string = [pasteboard stringForType:NSPasteboardTypeString];
+            if (string == nil) {
+                return false;
+            }
+
+            format = LI_CLIPBOARD_FORMAT_TEXT;
+            data = QString::fromNSString(string).toUtf8();
+        }
+        else {
+            NSData* imageData = [pasteboard dataForType:type];
+            if (imageData == nil) {
+                return false;
+            }
+
+            if ([type isEqualToString:NSPasteboardTypeTIFF]) {
+                // Images are shared as PNG
+                NSBitmapImageRep* imageRep = [NSBitmapImageRep imageRepWithData:imageData];
+                imageData = [imageRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                if (imageData == nil) {
+                    return false;
+                }
+            }
+
+            format = LI_CLIPBOARD_FORMAT_PNG;
+            data = QByteArray::fromNSData(imageData);
         }
 
-        text = QString::fromNSString(string).toUtf8();
         sensitive = [[pasteboard types] containsObject:k_ConcealedType];
         return true;
     }
 }
 
-bool ClipboardSync::writeText(const QByteArray& text, bool sensitive)
+bool ClipboardSync::writeContent(int format, const QByteArray& data, bool sensitive)
 {
     @autoreleasepool {
         NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
-        NSString* string = QString::fromUtf8(text).toNSString();
+        NSString* type = format == LI_CLIPBOARD_FORMAT_TEXT ? NSPasteboardTypeString : NSPasteboardTypePNG;
 
         if (sensitive) {
-            [pasteboard declareTypes:@[NSPasteboardTypeString, k_ConcealedType] owner:nil];
+            [pasteboard declareTypes:@[type, k_ConcealedType] owner:nil];
             [pasteboard setData:[NSData data] forType:k_ConcealedType];
         }
         else {
-            [pasteboard declareTypes:@[NSPasteboardTypeString] owner:nil];
+            [pasteboard declareTypes:@[type] owner:nil];
         }
 
-        return [pasteboard setString:string forType:NSPasteboardTypeString];
+        if (format == LI_CLIPBOARD_FORMAT_TEXT) {
+            return [pasteboard setString:QString::fromUtf8(data).toNSString() forType:type];
+        }
+        else {
+            return [pasteboard setData:data.toNSData() forType:type];
+        }
     }
 }

@@ -271,15 +271,16 @@ void Session::clSetAdaptiveTriggers(uint16_t controllerNumber, uint8_t eventFlag
 
 void Session::clClipboardData(uint8_t format, uint8_t flags, const uint8_t* data, uint32_t length)
 {
-    if (format != LI_CLIPBOARD_FORMAT_TEXT) {
+    if (format != LI_CLIPBOARD_FORMAT_TEXT && format != LI_CLIPBOARD_FORMAT_PNG) {
         return;
     }
 
-    s_ActiveSession->m_ClipboardSync.queueHostText(QByteArray((const char*)data, (int)length),
-                                                   (flags & LI_CLIPBOARD_FLAG_SENSITIVE) != 0);
+    s_ActiveSession->m_ClipboardSync.queueHostContent(format,
+                                                      QByteArray((const char*)data, (int)length),
+                                                      (flags & LI_CLIPBOARD_FLAG_SENSITIVE) != 0);
 
     // The clipboard must be accessed on the main thread, so we push
-    // an event to let it pick up the text that we just queued.
+    // an event to let it pick up the content that we just queued.
     SDL_Event clipboardEvent = {};
     clipboardEvent.type = SDL_USEREVENT;
     clipboardEvent.user.code = SDL_CODE_CLIPBOARD_UPDATE;

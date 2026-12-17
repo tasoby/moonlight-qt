@@ -13,8 +13,8 @@
 #define FOCUS_LOSS_GRACE_MS 2000
 
 // Clipboard managers may rewrite the content that we just placed on the clipboard.
-// Identical text is not sent back to the host during this time.
-#define HOST_TEXT_ECHO_MS 2000
+// Identical content is not sent back to the host during this time.
+#define HOST_CONTENT_ECHO_MS 2000
 
 // The clipboard is checked this often for changes while the stream window has focus
 #define POLL_INTERVAL_MS 500
@@ -26,9 +26,11 @@ ClipboardSync::ClipboardSync()
       m_NextPollTicks(0),
       m_HasSyncedChangeCount(false),
       m_SyncedChangeCount(0),
-      m_AppliedHostTextTicks(0),
-      m_PendingHostTextSensitive(false),
-      m_HasPendingHostText(false)
+      m_AppliedHostFormat(0),
+      m_AppliedHostTicks(0),
+      m_PendingHostFormat(0),
+      m_PendingHostSensitive(false),
+      m_HasPendingHostContent(false)
 {
 }
 
@@ -41,11 +43,11 @@ void ClipboardSync::start()
 
     // The host doesn't know our clipboard content yet
     m_HasSyncedChangeCount = false;
-    m_AppliedHostText.clear();
+    m_AppliedHostData.clear();
 
-    QMutexLocker locker(&m_PendingHostTextLock);
-    m_PendingHostText.clear();
-    m_HasPendingHostText = false;
+    QMutexLocker locker(&m_PendingHostLock);
+    m_PendingHostData.clear();
+    m_HasPendingHostContent = false;
 }
 
 void ClipboardSync::stop()
@@ -64,9 +66,9 @@ void ClipboardSync::notifyFocusGained()
     // Anything copied locally while the user was away from the stream is
     // newer than what the host sent us during that time.
     if (!m_HasSyncedChangeCount || getChangeCount() != m_SyncedChangeCount) {
-        QMutexLocker locker(&m_PendingHostTextLock);
-        m_PendingHostText.clear();
-        m_HasPendingHostText = false;
+        QMutexLocker locker(&m_PendingHostLock);
+        m_PendingHostData.clear();
+        m_HasPendingHostContent = false;
     }
 
     update();
@@ -88,10 +90,10 @@ void ClipboardSync::update()
         return;
     }
 
-    applyHostText();
+    applyHostContent();
 
     if (m_Focused) {
-        sendLocalText();
+        sendLocalContent();
     }
 }
 
@@ -105,60 +107,73 @@ void ClipboardSync::poll()
     update();
 }
 
-void ClipboardSync::queueHostText(const QByteArray& text, bool sensitive)
+void ClipboardSync::queueHostContent(int format, const QByteArray& data, bool sensitive)
 {
-    QMutexLocker locker(&m_PendingHostTextLock);
-    m_PendingHostText = text;
-    m_PendingHostTextSensitive = sensitive;
-    m_HasPendingHostText = true;
+    QMutexLocker locker(&m_PendingHostLock);
+    m_PendingHostFormat = format;
+    m_PendingHostData = data;
+    m_PendingHostSensitive = sensitive;
+    m_HasPendingHostContent = true;
 }
 
-void ClipboardSync::applyHostText()
+void ClipboardSync::applyHostContent()
 {
-    QByteArray text;
+    int format;
+    QByteArray data;
     bool sensitive;
 
     // Don't let the host replace what the user copies while working in other
-    // windows. The text is kept until the stream window gets the focus back.
+    // windows. The content is kept until the stream window gets the focus back.
     if (!m_Focused && SDL_TICKS_PASSED(SDL_GetTicks(), m_FocusLostTicks + FOCUS_LOSS_GRACE_MS)) {
         return;
     }
 
     {
-        QMutexLocker locker(&m_PendingHostTextLock);
-        if (!m_HasPendingHostText) {
+        QMutexLocker locker(&m_PendingHostLock);
+        if (!m_HasPendingHostContent) {
             return;
         }
 
-        text = m_PendingHostText;
-        sensitive = m_PendingHostTextSensitive;
-        m_PendingHostText.clear();
-        m_HasPendingHostText = false;
+        format = m_PendingHostFormat;
+        data = m_PendingHostData;
+        sensitive = m_PendingHostSensitive;
+        m_PendingHostData.clear();
+        m_HasPendingHostContent = false;
     }
 
-    // Windows uses CRLF line endings
-    text.replace("\r\n", "\n");
-
-    if (!writeText(text, sensitive)) {
+    if (format == LI_CLIPBOARD_FORMAT_TEXT) {
+        // Windows uses CRLF line endings
+        data.replace("\r\n", "\n");
+    }
+    else if (!data.startsWith("\x89PNG\r\n\x1a\n")) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "Failed to set clipboard text from host");
+                    "Ignoring invalid clipboard image from host");
+        return;
+    }
+
+    if (!writeContent(format, data, sensitive)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Failed to set clipboard content from host");
         return;
     }
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                "Clipboard text received from host (%d bytes)",
-                (int)text.size());
+                "Clipboard %s received from host (%d bytes)",
+                format == LI_CLIPBOARD_FORMAT_TEXT ? "text" : "image",
+                (int)data.size());
 
     // The host already knows this content, so don't send it back
     m_SyncedChangeCount = getChangeCount();
     m_HasSyncedChangeCount = true;
-    m_AppliedHostText = text;
-    m_AppliedHostTextTicks = SDL_GetTicks();
+    m_AppliedHostFormat = format;
+    m_AppliedHostData = data;
+    m_AppliedHostTicks = SDL_GetTicks();
 }
 
-void ClipboardSync::sendLocalText()
+void ClipboardSync::sendLocalContent()
 {
-    QByteArray text;
+    int format = 0;
+    QByteArray data;
     bool sensitive = false;
 
     quint64 changeCount = getChangeCount();
@@ -170,47 +185,55 @@ void ClipboardSync::sendLocalText()
     m_SyncedChangeCount = changeCount;
     m_HasSyncedChangeCount = true;
 
-    // Images, files and other content without a text representation are not shared
-    if (!readText(text, sensitive) || text.isEmpty()) {
+    // Files and other content without a text or image representation are not shared
+    if (!readContent(format, data, sensitive) || data.isEmpty()) {
         return;
     }
 
-    if (isRecentHostText(text)) {
+    if (isRecentHostContent(format, data)) {
         return;
     }
 
-    if (text.size() > LI_CLIPBOARD_MAX_LENGTH) {
+    const char* formatName = format == LI_CLIPBOARD_FORMAT_TEXT ? "text" : "image";
+
+    if (data.size() > LI_CLIPBOARD_MAX_LENGTH) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "Clipboard text is too long to send to host (%d bytes)",
-                    (int)text.size());
+                    "Clipboard %s is too large to send to host (%d bytes)",
+                    formatName,
+                    (int)data.size());
         return;
     }
 
-    int err = LiSendClipboardData(LI_CLIPBOARD_FORMAT_TEXT,
+    int err = LiSendClipboardData((uint8_t)format,
                                   sensitive ? LI_CLIPBOARD_FLAG_SENSITIVE : 0,
-                                  (const uint8_t*)text.constData(),
-                                  (unsigned int)text.size());
+                                  (const uint8_t*)data.constData(),
+                                  (unsigned int)data.size());
     if (err != 0) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "Failed to send clipboard text to host: %d",
+                    "Failed to send clipboard %s to host: %d",
+                    formatName,
                     err);
         return;
     }
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                "Clipboard text sent to host (%d bytes)",
-                (int)text.size());
+                "Clipboard %s sent to host (%d bytes)",
+                formatName,
+                (int)data.size());
 }
 
-bool ClipboardSync::isRecentHostText(const QByteArray& text)
+bool ClipboardSync::isRecentHostContent(int format, const QByteArray& data)
 {
-    return !m_AppliedHostText.isEmpty() &&
-           !SDL_TICKS_PASSED(SDL_GetTicks(), m_AppliedHostTextTicks + HOST_TEXT_ECHO_MS) &&
-           text == m_AppliedHostText;
+    return !m_AppliedHostData.isEmpty() &&
+           !SDL_TICKS_PASSED(SDL_GetTicks(), m_AppliedHostTicks + HOST_CONTENT_ECHO_MS) &&
+           format == m_AppliedHostFormat &&
+           data == m_AppliedHostData;
 }
 
 // macOS uses NSPasteboard in clipboardsync_mac.mm
 #ifndef Q_OS_DARWIN
+
+// SDL only gives us access to text, so images are not shared on these platforms
 
 quint64 ClipboardSync::getChangeCount()
 {
@@ -218,13 +241,14 @@ quint64 ClipboardSync::getChangeCount()
     return GetClipboardSequenceNumber();
 #else
     // SDL doesn't tell us whether the clipboard changed, so we use the text itself
+    int format;
     QByteArray text;
     bool sensitive;
-    return readText(text, sensitive) ? qHash(text) + 1 : 0;
+    return readContent(format, text, sensitive) ? qHash(text) + 1 : 0;
 #endif
 }
 
-bool ClipboardSync::readText(QByteArray& text, bool& sensitive)
+bool ClipboardSync::readContent(int& format, QByteArray& data, bool& sensitive)
 {
     if (!SDL_HasClipboardText()) {
         return false;
@@ -235,7 +259,8 @@ bool ClipboardSync::readText(QByteArray& text, bool& sensitive)
         return false;
     }
 
-    text = QByteArray(clipboardText);
+    format = LI_CLIPBOARD_FORMAT_TEXT;
+    data = QByteArray(clipboardText);
     sensitive = false;
 
     // SDL_GetClipboardText() allocates, so we must free
@@ -243,9 +268,13 @@ bool ClipboardSync::readText(QByteArray& text, bool& sensitive)
     return true;
 }
 
-bool ClipboardSync::writeText(const QByteArray& text, bool)
+bool ClipboardSync::writeContent(int format, const QByteArray& data, bool)
 {
-    return SDL_SetClipboardText(text.constData()) == 0;
+    if (format != LI_CLIPBOARD_FORMAT_TEXT) {
+        return false;
+    }
+
+    return SDL_SetClipboardText(data.constData()) == 0;
 }
 
 #endif
