@@ -1478,7 +1478,7 @@ Flickable {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Text copied on this device can be pasted on the host PC and vice versa. The host must support clipboard sharing.")
+                    ToolTip.text: qsTr("Text and images copied on this device can be pasted on the host PC and vice versa. The host must support clipboard sharing.")
                 }
             }
         }
