@@ -1,0 +1,66 @@
+---
+# Eigener Workflow (Branch "mine"): baut nur die macOS-App für den persönlichen Gebrauch.
+# Ergebnis-Artefakt: Moonlight-mac-<sha> mit Moonlight.zip (ad-hoc signiertes Moonlight.app, Universal).
+name: Mine - macOS App
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - mine
+  workflow_dispatch:
+
+concurrency:
+  group: mine-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-mac:
+    runs-on: macos-26
+    env:
+      QT_VERSION: 6.11.3
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+        with:
+          submodules: 'recursive'
+          fetch-depth: 1
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          cache: true
+          version: ${{ env.QT_VERSION }}
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@073e34d7c2ab4ae6961ed7cca690b3abd5ba5a7e'
+
+      - name: Download dependencies
+        run: python3 setup-deps.py
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          mkdir -p build/release
+          cd build/release
+          qmake ../../moonlight-qt.pro QMAKE_APPLE_DEVICE_ARCHS="x86_64 arm64"
+          make -j"$(sysctl -n hw.logicalcpu)" release
+
+      - name: Bundle and sign
+        run: |
+          set -euo pipefail
+          cd build/release
+          macdeployqt app/Moonlight.app -qmldir="$GITHUB_WORKSPACE/app/gui" -appstore-compliant
+          find app/Moonlight.app -name '*.dSYM' -prune -exec rm -rf {} +
+          # Ad-hoc-Signatur, damit die App auf Apple Silicon startet (kein Apple-Developer-Zertifikat)
+          codesign --force --deep --sign - app/Moonlight.app
+          codesign --verify --deep --strict app/Moonlight.app
+          ditto -c -k --keepParent app/Moonlight.app "$GITHUB_WORKSPACE/Moonlight.zip"
+
+      - name: Upload App
+        uses: actions/upload-artifact@v6
+        with:
+          name: Moonlight-mac-${{ github.sha }}
+          path: Moonlight.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
