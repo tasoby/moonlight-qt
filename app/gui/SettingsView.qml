@@ -1480,6 +1480,24 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Text, images and files copied on this device can be pasted on the host PC and vice versa. The host must support clipboard sharing.")
                 }
+
+                CheckBox {
+                    id: swapCmdAndCtrlCheck
+                    hoverEnabled: true
+                    width: parent.width
+                    text: qsTr("Swap Command and Control keys")
+                    font.pointSize: 12
+                    visible: Qt.platform.os === "osx"
+                    checked: StreamingPreferences.swapCmdAndCtrl
+                    onCheckedChanged: {
+                        StreamingPreferences.swapCmdAndCtrl = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Command acts as Ctrl on the host PC, so shortcuts like Command+C work as usual. Control acts as the Windows key, which is only sent while system keyboard shortcuts are captured.")
+                }
             }
         }
 

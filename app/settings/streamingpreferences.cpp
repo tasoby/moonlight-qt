@@ -51,6 +51,7 @@
 #define SER_CAPTURESYSKEYS "capturesyskeys"
 #define SER_KEEPAWAKE "keepawake"
 #define SER_CLIPBOARDSYNC "clipboardsync"
+#define SER_SWAPCMDCTRL "swapcmdctrl"
 #define SER_LANGUAGE "language"
 #define SER_RENDERER "renderer"
 
@@ -153,6 +154,12 @@ void StreamingPreferences::reload()
     swapFaceButtons = settings.value(SER_SWAPFACEBUTTONS, false).toBool();
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
     clipboardSync = settings.value(SER_CLIPBOARDSYNC, true).toBool();
+#ifdef Q_OS_DARWIN
+    // Mac users expect Cmd+C/V/etc. to behave like Ctrl+C/V/etc. on the host
+    swapCmdAndCtrl = settings.value(SER_SWAPCMDCTRL, true).toBool();
+#else
+    swapCmdAndCtrl = settings.value(SER_SWAPCMDCTRL, false).toBool();
+#endif
     enableHdr = settings.value(SER_HDR, false).toBool();
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
@@ -365,6 +372,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_CAPTURESYSKEYS, captureSysKeysMode);
     settings.setValue(SER_KEEPAWAKE, keepAwake);
     settings.setValue(SER_CLIPBOARDSYNC, clipboardSync);
+    settings.setValue(SER_SWAPCMDCTRL, swapCmdAndCtrl);
 }
 
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)

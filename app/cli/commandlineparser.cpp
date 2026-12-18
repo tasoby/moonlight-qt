@@ -370,6 +370,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     parser.addToggleOption("swap-gamepad-buttons", "swap A/B and X/Y gamepad buttons (Nintendo-style)");
     parser.addToggleOption("keep-awake", "prevent display sleep while streaming");
     parser.addToggleOption("clipboard-sync", "clipboard sharing with host PC");
+    parser.addToggleOption("swap-cmd-ctrl", "swapping Command and Control keys (Command acts as Ctrl on the host)");
     parser.addToggleOption("performance-overlay", "show performance overlay");
     parser.addToggleOption("hdr", "HDR streaming");
     parser.addToggleOption("yuv444", "YUV 4:4:4 sampling, if supported");
@@ -489,6 +490,9 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
 
     // Resolve --clipboard-sync and --no-clipboard-sync options
     preferences->clipboardSync = parser.getToggleOptionValue("clipboard-sync", preferences->clipboardSync);
+
+    // Resolve --swap-cmd-ctrl and --no-swap-cmd-ctrl options
+    preferences->swapCmdAndCtrl = parser.getToggleOptionValue("swap-cmd-ctrl", preferences->swapCmdAndCtrl);
 
     // Resolve --performance-overlay and --no-performance-overlay options
     preferences->showPerformanceOverlay = parser.getToggleOptionValue("performance-overlay", preferences->showPerformanceOverlay);

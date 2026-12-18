@@ -155,6 +155,7 @@ public:
     Q_PROPERTY(bool swapFaceButtons MEMBER swapFaceButtons NOTIFY swapFaceButtonsChanged)
     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
     Q_PROPERTY(bool clipboardSync MEMBER clipboardSync NOTIFY clipboardSyncChanged)
+    Q_PROPERTY(bool swapCmdAndCtrl MEMBER swapCmdAndCtrl NOTIFY swapCmdAndCtrlChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
 
@@ -189,6 +190,7 @@ public:
     bool swapFaceButtons;
     bool keepAwake;
     bool clipboardSync;
+    bool swapCmdAndCtrl;
     int packetSize;
     AudioConfig audioConfig;
     VideoCodecConfig videoCodecConfig;
@@ -238,6 +240,7 @@ signals:
     void captureSysKeysModeChanged();
     void keepAwakeChanged();
     void clipboardSyncChanged();
+    void swapCmdAndCtrlChanged();
     void languageChanged();
     void rendererSelectionChanged();
 
