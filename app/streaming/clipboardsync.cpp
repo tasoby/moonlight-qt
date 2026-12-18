@@ -41,11 +41,16 @@ ClipboardSync::ClipboardSync()
       m_TransferNoticeShown(false),
       m_HasSyncedChangeCount(false),
       m_SyncedChangeCount(0),
+      m_HostHasSentContent(false),
+      m_SentFormat(0),
+      m_SentSize(0),
+      m_SentHash(0),
       m_AppliedHostFormat(0),
       m_AppliedHostTicks(0),
       m_PendingHostFormat(0),
       m_PendingHostSensitive(false),
-      m_HasPendingHostContent(false)
+      m_HasPendingHostContent(false),
+      m_HostClipboardChanged(false)
 {
 }
 
@@ -63,11 +68,13 @@ void ClipboardSync::start(Overlay::OverlayManager* overlayManager)
 
     // The host doesn't know our clipboard content yet
     m_HasSyncedChangeCount = false;
+    m_HostHasSentContent = false;
     m_AppliedHostData.clear();
 
     QMutexLocker locker(&m_PendingHostLock);
     m_PendingHostData.clear();
     m_HasPendingHostContent = false;
+    m_HostClipboardChanged = false;
 }
 
 void ClipboardSync::stop()
@@ -159,6 +166,16 @@ void ClipboardSync::updateTransferNotice()
 void ClipboardSync::queueHostContent(int format, const QByteArray& data, bool sensitive)
 {
     QMutexLocker locker(&m_PendingHostLock);
+
+    // Whatever we sent to the host before is not on its clipboard anymore
+    m_HostClipboardChanged = true;
+
+    if (format == LI_CLIPBOARD_FORMAT_NONE) {
+        // The host only tells us about the change. This also means that it
+        // won't finish sending the content that it was sending before.
+        return;
+    }
+
     m_PendingHostFormat = format;
     m_PendingHostData = data;
     m_PendingHostSensitive = sensitive;
@@ -253,6 +270,15 @@ void ClipboardSync::sendLocalContent()
     // Copied files are shared with their content. Otherwise we look for text or an image.
     QStringList paths;
     if (readFiles(paths)) {
+        // The host doesn't need the files back that it sent us
+        bool fromHost = true;
+        for (const QString& path : paths) {
+            fromHost = fromHost && path.startsWith(getFilesDirectory() + "/");
+        }
+        if (fromHost) {
+            return;
+        }
+
         format = LI_CLIPBOARD_FORMAT_FILES;
         if (!ClipboardFiles::pack(paths, LI_CLIPBOARD_MAX_LENGTH, data)) {
             return;
@@ -263,6 +289,21 @@ void ClipboardSync::sendLocalContent()
     }
 
     if (isRecentHostContent(format, data)) {
+        return;
+    }
+
+    // Some applications keep writing the same content to the clipboard, for example
+    // dictation tools. There is no point in sending it again while the host still has it.
+    {
+        QMutexLocker locker(&m_PendingHostLock);
+        if (m_HostClipboardChanged) {
+            m_HostHasSentContent = false;
+            m_HostClipboardChanged = false;
+        }
+    }
+
+    size_t hash = qHash(data);
+    if (m_HostHasSentContent && format == m_SentFormat && data.size() == m_SentSize && hash == m_SentHash) {
         return;
     }
 
@@ -292,6 +333,11 @@ void ClipboardSync::sendLocalContent()
                 "Clipboard %s sent to host (%d bytes)",
                 formatName,
                 (int)data.size());
+
+    m_HostHasSentContent = true;
+    m_SentFormat = format;
+    m_SentSize = data.size();
+    m_SentHash = hash;
 }
 
 bool ClipboardSync::isRecentHostContent(int format, const QByteArray& data)

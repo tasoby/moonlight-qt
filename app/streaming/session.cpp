@@ -271,7 +271,8 @@ void Session::clSetAdaptiveTriggers(uint16_t controllerNumber, uint8_t eventFlag
 
 void Session::clClipboardData(uint8_t format, uint8_t flags, const uint8_t* data, uint32_t length)
 {
-    if (format != LI_CLIPBOARD_FORMAT_TEXT && format != LI_CLIPBOARD_FORMAT_PNG && format != LI_CLIPBOARD_FORMAT_FILES) {
+    if (format != LI_CLIPBOARD_FORMAT_NONE && format != LI_CLIPBOARD_FORMAT_TEXT &&
+            format != LI_CLIPBOARD_FORMAT_PNG && format != LI_CLIPBOARD_FORMAT_FILES) {
         return;
     }
 

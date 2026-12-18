@@ -63,6 +63,12 @@ private:
     bool m_HasSyncedChangeCount;
     quint64 m_SyncedChangeCount;
 
+    // Content that the host got from us and still has on its clipboard as far as we know
+    bool m_HostHasSentContent;
+    int m_SentFormat;
+    qsizetype m_SentSize;
+    size_t m_SentHash;
+
     // Last content that we placed on the local clipboard for the host
     int m_AppliedHostFormat;
     QByteArray m_AppliedHostData;
@@ -74,4 +80,5 @@ private:
     QByteArray m_PendingHostData;
     bool m_PendingHostSensitive;
     bool m_HasPendingHostContent;
+    bool m_HostClipboardChanged;
 };
