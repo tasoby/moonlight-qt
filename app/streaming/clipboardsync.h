@@ -2,20 +2,23 @@
 
 #include <QByteArray>
 #include <QMutex>
+#include <QStringList>
 
 #include "SDL_compat.h"
+#include "video/overlaymanager.h"
 
-// Shares text and images on the local clipboard with the host and vice versa.
+// Shares text, images and files on the local clipboard with the host and vice versa.
 //
 // Local content is sent to the host when the stream window has focus. Content
-// from the host is placed on the local clipboard as soon as it arrives.
+// from the host is placed on the local clipboard as soon as it arrives. The host
+// holds large content back until the stream window loses focus.
 class ClipboardSync
 {
 public:
     ClipboardSync();
 
     // These functions must be called on the main thread
-    void start();
+    void start(Overlay::OverlayManager* overlayManager);
     void stop();
     void notifyFocusGained();
     void notifyFocusLost();
@@ -29,8 +32,13 @@ public:
 private:
     void applyHostContent();
     void sendLocalContent();
+    void updateTransferNotice();
 
     bool isRecentHostContent(int format, const QByteArray& data);
+
+    // Files from the host are stored here until other content replaces them
+    static QString getFilesDirectory();
+    static void removeFilesDirectory();
 
     // Platform-specific clipboard access. Text is UTF-8 encoded and images
     // are PNG encoded. Text is preferred if the clipboard has both.
@@ -38,10 +46,18 @@ private:
     static bool readContent(int& format, QByteArray& data, bool& sensitive);
     static bool writeContent(int format, const QByteArray& data, bool sensitive);
 
+    // These return false if the clipboard has no files or can't hold them
+    static bool readFiles(QStringList& paths);
+    static bool writeFiles(const QStringList& paths);
+
     bool m_Active;
     bool m_Focused;
-    Uint32 m_FocusLostTicks;
     Uint32 m_NextPollTicks;
+
+    // Tells the user about transfers that take a moment
+    Overlay::OverlayManager* m_OverlayManager;
+    bool m_TransferWasActive;
+    bool m_TransferNoticeShown;
 
     // Change count of the local clipboard content that the host already knows
     bool m_HasSyncedChangeCount;

@@ -60,6 +60,41 @@ bool ClipboardSync::readContent(int& format, QByteArray& data, bool& sensitive)
     }
 }
 
+bool ClipboardSync::readFiles(QStringList& paths)
+{
+    @autoreleasepool {
+        NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+
+        // Check the available types first to avoid reading the content needlessly
+        if ([pasteboard availableTypeFromArray:@[NSPasteboardTypeFileURL]] == nil) {
+            return false;
+        }
+
+        NSArray<NSURL*>* urls = [pasteboard readObjectsForClasses:@[[NSURL class]]
+                                                          options:@{NSPasteboardURLReadingFileURLsOnly: @YES}];
+        for (NSURL* url in urls) {
+            paths.append(QString::fromNSString([url path]));
+        }
+
+        return !paths.isEmpty();
+    }
+}
+
+bool ClipboardSync::writeFiles(const QStringList& paths)
+{
+    @autoreleasepool {
+        NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+        NSMutableArray<NSURL*>* urls = [NSMutableArray array];
+
+        for (const QString& path : paths) {
+            [urls addObject:[NSURL fileURLWithPath:path.toNSString()]];
+        }
+
+        [pasteboard clearContents];
+        return [pasteboard writeObjects:urls];
+    }
+}
+
 bool ClipboardSync::writeContent(int format, const QByteArray& data, bool sensitive)
 {
     @autoreleasepool {
