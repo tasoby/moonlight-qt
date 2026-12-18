@@ -36,6 +36,9 @@ ClipboardSync::ClipboardSync()
     : m_Active(false),
       m_Focused(false),
       m_NextPollTicks(0),
+      m_HasPasteKey(false),
+      m_PasteKeyTimestamp(0),
+      m_PasteKeyDown(false),
       m_OverlayManager(nullptr),
       m_TransferWasActive(false),
       m_TransferNoticeShown(false),
@@ -71,14 +74,27 @@ void ClipboardSync::start(Overlay::OverlayManager* overlayManager)
     m_HostHasSentContent = false;
     m_AppliedHostData.clear();
 
-    QMutexLocker locker(&m_PendingHostLock);
-    m_PendingHostData.clear();
-    m_HasPendingHostContent = false;
-    m_HostClipboardChanged = false;
+    {
+        QMutexLocker locker(&m_PendingHostLock);
+        m_PendingHostData.clear();
+        m_HasPendingHostContent = false;
+        m_HostClipboardChanged = false;
+    }
+
+    // We need to see key events while SDL is still processing them
+    m_HasPasteKey = false;
+    m_PasteKeyDown = false;
+    SDL_AddEventWatch(eventWatch, this);
 }
 
 void ClipboardSync::stop()
 {
+    if (!m_Active) {
+        return;
+    }
+
+    SDL_DelEventWatch(eventWatch, this);
+
     if (m_TransferNoticeShown) {
         m_OverlayManager->setOverlayState(Overlay::OverlayStatusUpdate, false);
         m_TransferNoticeShown = false;
@@ -114,6 +130,10 @@ void ClipboardSync::notifyFocusLost()
 
     m_Focused = false;
 
+    // We won't get the release of a key that is pressed in another window
+    m_HasPasteKey = false;
+    m_PasteKeyDown = false;
+
     // The user is probably about to paste something from the host
     // somewhere else, so ask for the content that it is holding back.
     LiRequestClipboardData();
@@ -141,6 +161,62 @@ void ClipboardSync::poll()
     m_NextPollTicks = SDL_GetTicks() + POLL_INTERVAL_MS;
     update();
     updateTransferNotice();
+}
+
+int ClipboardSync::eventWatch(void* userdata, SDL_Event* event)
+{
+    ClipboardSync* me = (ClipboardSync*)userdata;
+
+    // An application that pastes for the user sends the V key with the paste modifier
+    // set, but SDL only knows about modifier keys that are held down themselves. The
+    // key looks like any other V by the time we get it from the event queue, so we
+    // have to look at it here, while SDL is still processing the native event.
+    //
+    // Key events are always sent from the main thread.
+    if (event->type == SDL_KEYDOWN &&
+            event->key.keysym.scancode == SDL_SCANCODE_V &&
+            !event->key.repeat &&
+            isPasteKeyEvent()) {
+        me->m_PasteKeyTimestamp = event->key.timestamp;
+        me->m_HasPasteKey = true;
+    }
+
+    return 1;
+}
+
+bool ClipboardSync::handleKeyEvent(SDL_KeyboardEvent* event)
+{
+    if (!m_Active || event->keysym.scancode != SDL_SCANCODE_V) {
+        return false;
+    }
+
+    if (event->state == SDL_RELEASED) {
+        // The host didn't get the key press either
+        bool pasteKey = m_PasteKeyDown;
+        m_PasteKeyDown = false;
+        return pasteKey;
+    }
+
+    if (event->repeat) {
+        return m_PasteKeyDown;
+    }
+
+    m_PasteKeyDown = m_HasPasteKey && event->timestamp == m_PasteKeyTimestamp;
+    m_HasPasteKey = false;
+    if (!m_PasteKeyDown) {
+        return false;
+    }
+
+    // The application expects us to paste what it placed on the clipboard. That
+    // content is for the host, which has to paste it instead of us.
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Detected paste by another application");
+    if (!sendLocalContent(true)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "No clipboard content to paste on host");
+    }
+
+    return true;
 }
 
 void ClipboardSync::updateTransferNotice()
@@ -252,15 +328,16 @@ void ClipboardSync::applyHostContent()
     m_AppliedHostTicks = SDL_GetTicks();
 }
 
-void ClipboardSync::sendLocalContent()
+bool ClipboardSync::sendLocalContent(bool paste)
 {
     int format = 0;
     QByteArray data;
     bool sensitive = false;
 
+    // Content that the host pastes is always sent, even if the host has it already
     quint64 changeCount = getChangeCount();
-    if (m_HasSyncedChangeCount && changeCount == m_SyncedChangeCount) {
-        return;
+    if (!paste && m_HasSyncedChangeCount && changeCount == m_SyncedChangeCount) {
+        return false;
     }
 
     // We only try once for each clipboard change
@@ -276,20 +353,20 @@ void ClipboardSync::sendLocalContent()
             fromHost = fromHost && path.startsWith(getFilesDirectory() + "/");
         }
         if (fromHost) {
-            return;
+            return false;
         }
 
         format = LI_CLIPBOARD_FORMAT_FILES;
         if (!ClipboardFiles::pack(paths, LI_CLIPBOARD_MAX_LENGTH, data)) {
-            return;
+            return false;
         }
     }
     else if (!readContent(format, data, sensitive) || data.isEmpty()) {
-        return;
+        return false;
     }
 
-    if (isRecentHostContent(format, data)) {
-        return;
+    if (!paste && isRecentHostContent(format, data)) {
+        return false;
     }
 
     // Some applications keep writing the same content to the clipboard, for example
@@ -303,8 +380,8 @@ void ClipboardSync::sendLocalContent()
     }
 
     size_t hash = qHash(data);
-    if (m_HostHasSentContent && format == m_SentFormat && data.size() == m_SentSize && hash == m_SentHash) {
-        return;
+    if (!paste && m_HostHasSentContent && format == m_SentFormat && data.size() == m_SentSize && hash == m_SentHash) {
+        return false;
     }
 
     const char* formatName = getFormatName(format);
@@ -314,11 +391,12 @@ void ClipboardSync::sendLocalContent()
                     "Clipboard %s is too large to send to host (%d bytes)",
                     formatName,
                     (int)data.size());
-        return;
+        return false;
     }
 
     int err = LiSendClipboardData((uint8_t)format,
-                                  sensitive ? LI_CLIPBOARD_FLAG_SENSITIVE : 0,
+                                  (sensitive ? LI_CLIPBOARD_FLAG_SENSITIVE : 0) |
+                                      (paste ? LI_CLIPBOARD_FLAG_PASTE : 0),
                                   (const uint8_t*)data.constData(),
                                   (unsigned int)data.size());
     if (err != 0) {
@@ -326,11 +404,11 @@ void ClipboardSync::sendLocalContent()
                     "Failed to send clipboard %s to host: %d",
                     formatName,
                     err);
-        return;
+        return false;
     }
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                "Clipboard %s sent to host (%d bytes)",
+                paste ? "Clipboard %s sent to host for pasting (%d bytes)" : "Clipboard %s sent to host (%d bytes)",
                 formatName,
                 (int)data.size());
 
@@ -338,6 +416,7 @@ void ClipboardSync::sendLocalContent()
     m_SentFormat = format;
     m_SentSize = data.size();
     m_SentHash = hash;
+    return true;
 }
 
 bool ClipboardSync::isRecentHostContent(int format, const QByteArray& data)
@@ -370,6 +449,12 @@ bool ClipboardSync::readFiles(QStringList&)
 
 bool ClipboardSync::writeFiles(const QStringList&)
 {
+    return false;
+}
+
+bool ClipboardSync::isPasteKeyEvent()
+{
+    // We can only tell on macOS who pressed a key
     return false;
 }
 

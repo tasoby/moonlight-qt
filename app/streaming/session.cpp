@@ -2323,7 +2323,11 @@ void Session::exec()
         case SDL_KEYUP:
         case SDL_KEYDOWN:
             presence.runCallbacks();
-            m_InputHandler->handleKeyEvent(&event.key);
+
+            // The host doesn't get the keys of a paste that we pass on ourselves
+            if (!m_ClipboardSync.handleKeyEvent(&event.key)) {
+                m_InputHandler->handleKeyEvent(&event.key);
+            }
             break;
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:

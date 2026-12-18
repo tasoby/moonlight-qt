@@ -12,6 +12,10 @@
 // Local content is sent to the host when the stream window has focus. Content
 // from the host is placed on the local clipboard as soon as it arrives. The host
 // holds large content back until the stream window loses focus.
+//
+// Dictation tools and clipboard managers insert their text by placing it on the
+// clipboard and pressing the paste shortcut for the user. The stream window can't
+// paste, so the content is passed on to the host, which pastes it there instead.
 class ClipboardSync
 {
 public:
@@ -25,14 +29,20 @@ public:
     void update();
     void poll();
 
+    // Returns true if the key event belongs to a paste by another
+    // application and must not be sent to the host.
+    bool handleKeyEvent(SDL_KeyboardEvent* event);
+
     // This function may be called on any thread. The format is one
     // of the LI_CLIPBOARD_FORMAT_* values.
     void queueHostContent(int format, const QByteArray& data, bool sensitive);
 
 private:
     void applyHostContent();
-    void sendLocalContent();
+    bool sendLocalContent(bool paste = false);
     void updateTransferNotice();
+
+    static int SDLCALL eventWatch(void* userdata, SDL_Event* event);
 
     bool isRecentHostContent(int format, const QByteArray& data);
 
@@ -50,9 +60,19 @@ private:
     static bool readFiles(QStringList& paths);
     static bool writeFiles(const QStringList& paths);
 
+    // Returns true if the key event that SDL is processing right now is the
+    // paste shortcut pressed by another application instead of the user.
+    static bool isPasteKeyEvent();
+
     bool m_Active;
     bool m_Focused;
     Uint32 m_NextPollTicks;
+
+    // Key press of a paste by another application that we have not handled yet,
+    // and whether we are waiting for the release of that key.
+    bool m_HasPasteKey;
+    Uint32 m_PasteKeyTimestamp;
+    bool m_PasteKeyDown;
 
     // Tells the user about transfers that take a moment
     Overlay::OverlayManager* m_OverlayManager;
