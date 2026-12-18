@@ -71,7 +71,7 @@ bool ClipboardSync::readFiles(QStringList& paths)
         }
 
         NSArray<NSURL*>* urls = [pasteboard readObjectsForClasses:@[[NSURL class]]
-                                                          options:@{NSPasteboardURLReadingFileURLsOnly: @YES}];
+                                                          options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
         for (NSURL* url in urls) {
             paths.append(QString::fromNSString([url path]));
         }
